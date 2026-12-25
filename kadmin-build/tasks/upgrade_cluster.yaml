@@ -1,0 +1,104 @@
+---
+# Preflight: everything here runs before anything is changed.
+- name: Check the OS is supported
+  assert:
+    that: ansible_facts['distribution'] == "Ubuntu"
+    fail_msg: "Cluster upgrades are only supported on Ubuntu, not {{ ansible_facts['distribution'] }}."
+    quiet: true
+
+- name: Check no minor version is skipped
+  assert:
+    that:
+      - k8s_target_version.split('.')[0] == k8s_api_version.split('.')[0]
+      - (k8s_target_version.split('.')[1] | int) - (k8s_api_version.split('.')[1] | int) <= 1
+    fail_msg: >-
+      Cannot upgrade v{{ k8s_api_version }} to v{{ k8s_target_version }}. kubeadm upgrades one minor
+      version at a time. The next step is a
+      {{ k8s_api_version.split('.')[0] }}.{{ (k8s_api_version.split('.')[1] | int) + 1 }}.x kube_version.
+    quiet: true
+
+- name: Check all control plane nodes are in this run
+  assert:
+    that: groups['masters'] | reject('in', ansible_play_hosts) | list | length == 0
+    fail_msg: "All hosts in the masters group must be in the run (check --limit)."
+    quiet: true
+  run_once: true
+
+- name: Check nodes are Ready
+  assert:
+    that: (k8s_node.status.conditions | selectattr('type', 'equalto', 'Ready') | first).status == 'True'
+    fail_msg: "Node {{ k8s_node_name }} is not Ready. Fix it before upgrading."
+    quiet: true
+  when: k8s_node | length > 0
+
+- name: Check containerd is new enough (Kubernetes 1.36 dropped containerd 1.x)
+  assert:
+    that: (k8s_node.status.nodeInfo.containerRuntimeVersion | regex_search('[0-9]+[.][0-9]+[.][0-9]+')) is version('2.0.0', '>=')
+    fail_msg: "Node {{ k8s_node_name }} runs {{ k8s_node.status.nodeInfo.containerRuntimeVersion }}; Kubernetes 1.36+ needs containerd 2.0+."
+    quiet: true
+  when:
+    - k8s_node | length > 0
+    - k8s_target_version is version('1.36.0', '>=')
+
+- name: List hosts that are not cluster nodes
+  debug:
+    msg: "{{ inventory_hostname }} has not joined the cluster and is skipped. Rerun the role after the upgrade to join it."
+  when: k8s_node | length == 0
+
+- name: Show upgrade plan
+  debug:
+    msg: >-
+      Upgrading v{{ k8s_api_version }} to v{{ k8s_target_version }}, one node at a time:
+      control plane ({{ groups['masters'] | join(', ') }}), then workers
+      ({{ groups['workers'] | default([]) | select('in', ansible_play_hosts) | join(', ') }})
+  run_once: true
+
+# --check stops here
+- name: Add k8s apt repo for the target version
+  import_tasks: add_k8s_repo.yaml
+  when: not ansible_check_mode
+
+# Three separate stages, because Ansible runs a looped include in inventory order, not loop order.
+# The loops make each node finish before the next one starts.
+- name: Upgrade first control plane node
+  include_tasks:
+    file: upgrade_node.yaml
+    apply:
+      any_errors_fatal: true
+  when:
+    - not ansible_check_mode
+    - inventory_hostname == groups['masters'][0]
+    - k8s_node_outdated | default(false) | bool
+
+- name: Upgrade other control plane nodes
+  include_tasks:
+    file: upgrade_node.yaml
+    apply:
+      any_errors_fatal: true
+  loop: "{{ groups['masters'][1:] }}"
+  loop_control:
+    loop_var: k8s_upgrade_host
+  when:
+    - not ansible_check_mode
+    - inventory_hostname == k8s_upgrade_host
+    - k8s_node_outdated | default(false) | bool
+
+- name: Upgrade workers
+  include_tasks:
+    file: upgrade_node.yaml
+    apply:
+      any_errors_fatal: true
+  loop: "{{ groups['workers'] | default([]) | difference(groups['masters']) }}"
+  loop_control:
+    loop_var: k8s_upgrade_host
+  when:
+    - not ansible_check_mode
+    - inventory_hostname == k8s_upgrade_host
+    - k8s_node_outdated | default(false) | bool
+
+# kubeadm renews the certificates in admin.conf
+- name: Refresh root kubeconfig
+  import_tasks: create_kube_config.yaml
+  when:
+    - "'masters' in group_names"
+    - not ansible_check_mode

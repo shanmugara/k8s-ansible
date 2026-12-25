@@ -1,0 +1,96 @@
+---
+# Read-only. Sets k8s_upgrade_required (same value on every host).
+- name: Check for an existing control plane
+  stat:
+    path: /etc/kubernetes/admin.conf
+  register: k8s_admin_conf
+  delegate_to: "{{ groups['masters'][0] }}"
+  run_once: true
+
+- name: Get API server version
+  command: kubectl --kubeconfig /etc/kubernetes/admin.conf get --raw /version
+  register: k8s_api_version_raw
+  delegate_to: "{{ groups['masters'][0] }}"
+  run_once: true
+  changed_when: false
+  check_mode: false
+  retries: 5
+  delay: 5
+  until: k8s_api_version_raw.rc == 0
+  when: k8s_admin_conf.stat.exists
+
+- name: Get cluster nodes
+  command: kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes -o json
+  register: k8s_nodes_raw
+  delegate_to: "{{ groups['masters'][0] }}"
+  run_once: true
+  changed_when: false
+  check_mode: false
+  when: k8s_admin_conf.stat.exists
+
+- name: Set target version
+  set_fact:
+    k8s_target_version: "{{ kube_version.split('-')[0] }}"
+    k8s_upgrade_required: false
+
+- name: Check whether this host has joined a cluster
+  stat:
+    path: /var/lib/kubelet/pki/kubelet-client-current.pem
+  register: k8s_kubelet_cert
+  when: k8s_admin_conf.stat.exists
+
+# The node name can differ from inventory_hostname, so read it from the kubelet's own certificate
+- name: Get node name from kubelet certificate
+  command: openssl x509 -noout -subject -in /var/lib/kubelet/pki/kubelet-client-current.pem
+  register: k8s_kubelet_subject
+  changed_when: false
+  check_mode: false
+  when:
+    - k8s_admin_conf.stat.exists
+    - k8s_kubelet_cert.stat.exists
+
+- name: Set current API server version
+  set_fact:
+    k8s_api_version: "{{ (k8s_api_version_raw.stdout | from_json).gitVersion | regex_search('[0-9]+[.][0-9]+[.][0-9]+') }}"
+    k8s_node_name: "{{ (k8s_kubelet_subject.stdout | default('')) | regex_search('system:node:[^,/ ]+') | default('', true) | regex_replace('^system:node:', '') }}"
+  when: k8s_admin_conf.stat.exists
+
+- name: Set current node state
+  set_fact:
+    k8s_node: "{{ (k8s_nodes_raw.stdout | from_json)['items'] | selectattr('metadata.name', 'equalto', k8s_node_name) | list | first | default({}) }}"
+  when: k8s_admin_conf.stat.exists
+
+# A node also counts as outdated if a previous upgrade stopped before uncordoning it
+- name: Decide whether this node needs upgrading
+  set_fact:
+    k8s_node_outdated: >-
+      {{ (k8s_node.status.nodeInfo.kubeletVersion | regex_search('[0-9]+[.][0-9]+[.][0-9]+')) is version(k8s_target_version, '<')
+         or 'omega.k8s.io/upgrade-cordoned' in (k8s_node.metadata.annotations | default({}))
+         or ('masters' in group_names and k8s_api_version is version(k8s_target_version, '<')) }}
+  when:
+    - k8s_admin_conf.stat.exists
+    - k8s_node | length > 0
+
+- name: Decide whether the cluster needs upgrading
+  set_fact:
+    k8s_upgrade_required: >-
+      {{ k8s_api_version is version(k8s_target_version, '<')
+         or (ansible_play_hosts | map('extract', hostvars) | selectattr('k8s_node_outdated', 'defined')
+             | map(attribute='k8s_node_outdated') | map('bool') | select | list | length > 0) }}
+  when: k8s_admin_conf.stat.exists
+
+- name: Refuse to downgrade
+  assert:
+    that: k8s_api_version is version(k8s_target_version, '<=')
+    fail_msg: >-
+      The cluster runs v{{ k8s_api_version }} but kube_version is {{ kube_version }}.
+      Downgrades are not supported; set kube_version to the version you want.
+    quiet: true
+  run_once: true
+  when: k8s_admin_conf.stat.exists
+
+- name: Show upgrade decision
+  debug:
+    msg: "API server v{{ k8s_api_version }}, target v{{ k8s_target_version }}, upgrade required: {{ k8s_upgrade_required }}"
+  run_once: true
+  when: k8s_admin_conf.stat.exists

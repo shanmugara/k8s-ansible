@@ -1,0 +1,152 @@
+---
+# Upgrades a single node. Included by upgrade_cluster.yaml for one host at a time.
+- name: Back up etcd
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - k8s_api_version is version(k8s_target_version, '<')
+  block:
+    - name: Check for a local etcd
+      stat:
+        path: /etc/kubernetes/manifests/etcd.yaml
+      register: k8s_etcd_manifest
+
+    - name: Create etcd backup directory
+      file:
+        path: /var/backups/kubernetes
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: k8s_etcd_manifest.stat.exists
+
+    - name: Take etcd snapshot
+      command: >-
+        kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system exec etcd-{{ k8s_node_name }} --
+        etcdctl --endpoints=https://127.0.0.1:2379
+        --cacert=/etc/kubernetes/pki/etcd/ca.crt
+        --cert=/etc/kubernetes/pki/etcd/server.crt
+        --key=/etc/kubernetes/pki/etcd/server.key
+        snapshot save /var/lib/etcd/pre-upgrade.db
+      when: k8s_etcd_manifest.stat.exists
+
+    - name: Move etcd snapshot out of the data directory
+      command: mv /var/lib/etcd/pre-upgrade.db /var/backups/kubernetes/etcd-v{{ k8s_api_version }}-{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}.db
+      when: k8s_etcd_manifest.stat.exists
+
+- name: Upgrade kubeadm package
+  apt:
+    name: kubeadm={{ kubeadm_version }}
+    state: present
+    update_cache: yes
+    allow_change_held_packages: yes
+
+- name: Upgrade control plane (first control plane node)
+  command: kubeadm upgrade apply v{{ k8s_target_version }} --yes
+  when: inventory_hostname == groups['masters'][0]
+
+- name: Upgrade node configuration (all other nodes)
+  command: kubeadm upgrade node
+  when: inventory_hostname != groups['masters'][0]
+
+- name: Wait for the API server
+  command: kubectl --kubeconfig /etc/kubernetes/admin.conf get --raw /readyz
+  register: k8s_readyz
+  delegate_to: "{{ groups['masters'][0] }}"
+  changed_when: false
+  retries: 30
+  delay: 5
+  until: k8s_readyz.rc == 0
+
+# kubeadm rewrites this configmap during an upgrade, which drops the annotation set at build time
+- name: Restore trust-domain annotation
+  command: >-
+    kubectl --kubeconfig /etc/kubernetes/admin.conf annotate --overwrite configmap kubeadm-config
+    -n kube-system omega.k8s.io/spire-trustdomain={{ trust_domain }}
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - trust_domain is defined
+
+# Marks nodes cordoned by this role, so a rerun knows to uncordon them.
+# Nodes that were already cordoned by someone else stay cordoned.
+- name: Mark node as cordoned by the upgrade
+  command: >-
+    kubectl --kubeconfig /etc/kubernetes/admin.conf annotate --overwrite node {{ k8s_node_name }}
+    omega.k8s.io/upgrade-cordoned=true
+  register: k8s_mark
+  retries: 12
+  delay: 5
+  until: k8s_mark.rc == 0
+  delegate_to: "{{ groups['masters'][0] }}"
+  when: not (k8s_node.spec.unschedulable | default(false))
+
+- name: Drain node
+  command: >-
+    kubectl --kubeconfig /etc/kubernetes/admin.conf drain {{ k8s_node_name }}
+    --ignore-daemonsets --delete-emptydir-data --timeout={{ k8s_drain_timeout }}
+  register: k8s_drain
+  delegate_to: "{{ groups['masters'][0] }}"
+  failed_when: false
+
+- name: Stop if the drain failed
+  fail:
+    msg: >-
+      Could not drain {{ k8s_node_name }}, so its kubelet was not upgraded and it is still cordoned.
+      Fix the cause and rerun the role to continue. {{ k8s_drain.stderr | default('') }}
+  when: k8s_drain.rc | default(1) != 0
+
+- name: Upgrade kubelet and kubectl packages
+  apt:
+    name:
+      - kubelet={{ kubelet_version }}
+      - kubectl={{ kubectl_version }}
+    state: present
+    allow_change_held_packages: yes
+
+- name: Hold k8s packages
+  dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubeadm
+    - kubectl
+    - kubelet
+
+- name: Restart kubelet
+  systemd:
+    name: kubelet
+    state: restarted
+    daemon_reload: yes
+
+- name: Wait for the node to be Ready on the new version
+  command: >-
+    kubectl --kubeconfig /etc/kubernetes/admin.conf get node {{ k8s_node_name }}
+    -o jsonpath='{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}'
+  register: k8s_node_ready
+  delegate_to: "{{ groups['masters'][0] }}"
+  changed_when: false
+  retries: 60
+  delay: 5
+  until: k8s_node_ready.stdout == 'v' ~ kubelet_version.split('-')[0] ~ ' True'
+
+# Retried: the API server can restart briefly after the kubelet on a control plane node does
+- name: Uncordon node
+  command: kubectl --kubeconfig /etc/kubernetes/admin.conf uncordon {{ k8s_node_name }}
+  register: k8s_uncordon
+  retries: 12
+  delay: 5
+  until: k8s_uncordon.rc == 0
+  delegate_to: "{{ groups['masters'][0] }}"
+  when: >-
+    not (k8s_node.spec.unschedulable | default(false))
+    or 'omega.k8s.io/upgrade-cordoned' in (k8s_node.metadata.annotations | default({}))
+
+- name: Remove upgrade mark
+  command: >-
+    kubectl --kubeconfig /etc/kubernetes/admin.conf annotate node {{ k8s_node_name }}
+    omega.k8s.io/upgrade-cordoned-
+  register: k8s_unmark
+  retries: 12
+  delay: 5
+  until: k8s_unmark.rc == 0
+  delegate_to: "{{ groups['masters'][0] }}"
+  changed_when: false

@@ -4,6 +4,7 @@
     name: kubectl={{ kubectl_version }}
     state: present
     update_cache: yes
+    allow_change_held_packages: yes
   when: ansible_facts['distribution'] == "Ubuntu"
 
 - name: 'Install kubectl CentOS'
@@ -17,6 +18,7 @@
     name: kubelet={{ kubelet_version }}
     state: present
     update_cache: yes
+    allow_change_held_packages: yes
   when: ansible_facts['distribution'] == "Ubuntu"
 
 - name: 'Install kubelet CentOS'
@@ -30,7 +32,7 @@
     name: kubeadm={{ kubeadm_version }}
     state: present
     update_cache: yes
-
+    allow_change_held_packages: yes
   when: ansible_facts['distribution'] == "Ubuntu"
 
 - name: 'Install kubeadm CentOS'
