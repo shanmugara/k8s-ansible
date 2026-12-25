@@ -17,6 +17,16 @@ cni_plugins_version: 1.1.1
 
 metallb_cidr: '192.168.8.0/24'
 
+# Istio: set install_istio and istio_version in group_vars to install base, istiod and the
+# ingress and egress gateways. Also uses cluster_name and trust_domain.
+install_istio: false
+# istio_version: "1.32.2"  # Required when install_istio is true
+istio_chart_repo: oci://ghcr.io/istio/release/charts
+istio_helm_timeout: 5m
+# Gateway API CRDs. Follows install_istio unless set separately.
+install_gateway_api: "{{ install_istio }}"
+gateway_api_version: v1.6.1
+
 # BIND DNS dynamic update settings
 # dns_server: ''          # Required: IP/hostname of the BIND server
 # dns_tsig_key_name: ''   # Optional: TSIG key name for authenticated updates

@@ -1,0 +1,4 @@
+{{- /* standard-install.yaml is downloaded next to this chart by install_gateway_api.yaml.
+       The keep annotation stops "helm uninstall" from deleting the CRDs, and every Gateway and route with them. */ -}}
+{{- $manifest := required "standard-install.yaml is missing from the chart directory" (.Files.Get "standard-install.yaml") -}}
+{{ regexReplaceAll "(?m)^  annotations:$" $manifest "  annotations:\n    helm.sh/resource-policy: keep" }}

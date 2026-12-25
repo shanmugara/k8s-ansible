@@ -1,0 +1,78 @@
+---
+- name: Create Istio values directory
+  file:
+    path: /root/istio
+    state: directory
+    mode: '0755'
+
+- name: Deploy Istio Helm values
+  template:
+    src: "istio/{{ item }}.yaml.j2"
+    dest: "/root/istio/{{ item }}.yaml"
+    mode: '0644'
+  loop:
+    - base
+    - istiod
+    - ingress
+    - egress
+
+- name: Install Istio base
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - istio-base
+      - "{{ istio_chart_repo }}/base"
+      - --version
+      - "{{ istio_version }}"
+      - --namespace
+      - istio-system
+      - --create-namespace
+      - --values
+      - /root/istio/base.yaml
+      - --wait
+
+# Opts the namespace in to the SPIFFE CSI injector, which mounts the SPIRE socket in the gateways
+- name: Enable SPIFFE CSI injection in istio-system
+  command: kubectl label namespace istio-system csi-webhook=enabled --overwrite
+
+- name: Install istiod
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - istiod
+      - "{{ istio_chart_repo }}/istiod"
+      - --version
+      - "{{ istio_version }}"
+      - --namespace
+      - istio-system
+      - --values
+      - /root/istio/istiod.yaml
+      - --wait
+      - --timeout
+      - "{{ istio_helm_timeout }}"
+
+# Needs a running istiod (it injects the proxy) and a load balancer (for --wait)
+- name: Install Istio gateways
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - "istio-{{ item }}gateway"
+      - "{{ istio_chart_repo }}/gateway"
+      - --version
+      - "{{ istio_version }}"
+      - --namespace
+      - istio-system
+      - --values
+      - "/root/istio/{{ item }}.yaml"
+      - --wait
+      - --timeout
+      - "{{ istio_helm_timeout }}"
+  loop:
+    - ingress
+    - egress

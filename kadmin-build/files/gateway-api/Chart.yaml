@@ -1,0 +1,5 @@
+apiVersion: v2
+name: gateway-api
+description: Wraps the upstream Kubernetes Gateway API release manifest, which has no official Helm chart
+type: application
+version: 1.0.0

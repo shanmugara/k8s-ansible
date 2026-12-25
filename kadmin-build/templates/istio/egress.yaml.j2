@@ -1,0 +1,14 @@
+---
+labels:
+  app: istio-egressgateway
+  istio: egressgateway
+  spiffe.io/cluster: "{{ cluster_name }}"
+
+podAnnotations:
+  sidecar.istio.io/inject: "false"
+  # Tells the SPIFFE CSI injector to mount the SPIRE socket in this pod
+  omegahome.net/managed-csi: "true"
+
+serviceAccount:
+  annotations:
+    omegahome.net/managed-spire: "true"

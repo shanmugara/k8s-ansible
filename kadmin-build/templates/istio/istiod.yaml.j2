@@ -1,0 +1,20 @@
+---
+serviceAccountAnnotations:
+  omegahome.net/managed-spire: "true"
+
+meshConfig:
+  enablePrometheusMerge: true
+  accessLogFile: /dev/stdout
+  trustDomain: "{{ trust_domain }}"
+  outboundTrafficPolicy:
+    mode: REGISTRY_ONLY
+
+global:
+  # Only read by a patched istiod chart. With the stock chart, the SPIFFE CSI
+  # injector webhook does this job (see the namespace label in install_istio.yaml).
+  csiVolumeInject: true
+  # Used to locate istiod.
+  istioNamespace: istio-system
+
+podLabels:
+  spiffe.io/cluster: "{{ cluster_name }}"

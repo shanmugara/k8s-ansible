@@ -1,0 +1,28 @@
+---
+- name: Copy Gateway API chart
+  copy:
+    src: gateway-api
+    dest: /etc/kubernetes/helm_charts/
+    mode: '0644'
+    directory_mode: '0755'
+
+- name: Download Gateway API {{ gateway_api_version }} manifest into the chart
+  get_url:
+    url: "https://github.com/kubernetes-sigs/gateway-api/releases/download/{{ gateway_api_version }}/standard-install.yaml"
+    dest: /etc/kubernetes/helm_charts/gateway-api/standard-install.yaml
+    mode: '0644'
+    force: true
+
+# take-ownership adopts CRDs that were installed earlier with kubectl
+- name: Install Gateway API Helm chart
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - gateway-api
+      - /etc/kubernetes/helm_charts/gateway-api
+      - --namespace
+      - gateway-api
+      - --create-namespace
+      - --take-ownership

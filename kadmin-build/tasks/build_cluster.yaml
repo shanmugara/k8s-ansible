@@ -1,4 +1,10 @@
 ---
+- name: Validate Istio settings
+  import_tasks: validate_istio.yaml
+  when: install_istio | bool
+  tags:
+    - istio
+
 - name: Installing containerd
   import_tasks: install_containerd.yaml
 
@@ -103,3 +109,20 @@
 - name: Deploy metal-lb load balancer
   import_tasks: install_metallb.yaml
   when: '"masters" in group_names'
+
+- name: Install Gateway API
+  import_tasks: install_gateway_api.yaml
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - install_gateway_api | bool
+  tags:
+    - istio
+
+# After MetalLB, because the gateways need load balancer addresses
+- name: Install Istio
+  import_tasks: install_istio.yaml
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - install_istio | bool
+  tags:
+    - istio

@@ -1,0 +1,14 @@
+---
+# Runs before anything is built, so a bad value does not surface at the end of a long run
+- name: Check Istio settings
+  assert:
+    that:
+      - istio_version is defined
+      - istio_version | string is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - trust_domain is defined
+      - cluster_name is defined
+    fail_msg: >-
+      install_istio needs istio_version as a full version (for example "1.32.2", currently
+      "{{ istio_version | default('not set') }}"), plus trust_domain and cluster_name.
+    quiet: true
+  run_once: true
