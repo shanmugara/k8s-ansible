@@ -1,0 +1,10 @@
+---
+apiVersion: omega-issuer.omegahome.net/v1alpha1
+kind: OmegaClusterIssuer
+metadata:
+  name: omega-cluster-issuer
+  labels:
+    app.kubernetes.io/name: omega-cluster-issuer
+spec:
+  spireAuth: true
+  url: "{{ omega_issuer_url }}"

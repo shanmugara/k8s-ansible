@@ -110,6 +110,15 @@
   import_tasks: install_metallb.yaml
   when: '"masters" in group_names'
 
+# Needs cert-manager and the SPIRE agent, CSI driver and CSI injector
+- name: Install Omega issuer
+  import_tasks: install_omega_issuer.yaml
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - install_omega_issuer | bool
+  tags:
+    - omega_issuer
+
 - name: Install Gateway API
   import_tasks: install_gateway_api.yaml
   when:

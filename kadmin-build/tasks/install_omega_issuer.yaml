@@ -1,0 +1,41 @@
+---
+# Opts the namespace in to the SPIFFE CSI injector, which mounts the SPIRE socket the issuer needs
+- name: Enable SPIFFE CSI injection in cert-manager
+  command: kubectl label namespace cert-manager csi-webhook=enabled --overwrite
+
+# Has to be in the cert-manager namespace: the chart grants approval rights to
+# the cert-manager service account in its own namespace
+- name: Install Omega issuer Helm chart
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - omega-issuer
+      - oci://docker.io/shanmugara/omega-issuer-chart
+      - --version
+      - "{{ omega_issuer_chart_version }}"
+      - --namespace
+      - cert-manager
+      - --wait
+      - --timeout
+      - "{{ omega_issuer_helm_timeout }}"
+
+- name: Create Omega issuer manifest directory
+  file:
+    path: /root/omega-issuer
+    state: directory
+    mode: '0755'
+
+- name: Deploy Omega cluster issuer manifest
+  template:
+    src: omega-cluster-issuer.yaml.j2
+    dest: /root/omega-issuer/omega-cluster-issuer.yaml
+    mode: '0644'
+
+- name: Apply Omega cluster issuer
+  command: kubectl apply -f /root/omega-issuer/omega-cluster-issuer.yaml
+
+- name: Wait for the Omega cluster issuer to be Ready
+  command: kubectl wait --for=condition=Ready omegaclusterissuer/omega-cluster-issuer --timeout=120s
+  changed_when: false

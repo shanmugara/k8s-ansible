@@ -17,6 +17,12 @@ cni_plugins_version: 1.1.1
 
 metallb_cidr: '192.168.8.0/24'
 
+# cert-manager issuer that signs with the Omega CA, plus an OmegaClusterIssuer named omega-cluster-issuer
+install_omega_issuer: true
+omega_issuer_chart_version: 0.0.4
+omega_issuer_url: https://omegaspire01.omegaworld.net:9443/v1/cert/request
+omega_issuer_helm_timeout: 5m
+
 # Istio: set install_istio and istio_version in group_vars to install base, istiod and the
 # ingress and egress gateways. Also uses cluster_name and trust_domain.
 install_istio: false
