@@ -1,0 +1,53 @@
+---
+# The namespace already exists if Istio is installed
+- name: Ensure the cluster certificate namespace exists
+  shell: >-
+    kubectl get namespace {{ cluster_certificate_namespace }} ||
+    kubectl create namespace {{ cluster_certificate_namespace }}
+  register: cluster_certificate_ns
+  changed_when: "'created' in cluster_certificate_ns.stdout"
+
+- name: Create manifest directory
+  file:
+    path: /root/omega-issuer
+    state: directory
+    mode: '0755'
+
+- name: Deploy cluster certificate manifest
+  template:
+    src: cluster-certificate.yaml.j2
+    dest: /root/omega-issuer/cluster-certificate.yaml
+    mode: '0644'
+
+- name: Apply cluster certificate
+  command: kubectl apply -f /root/omega-issuer/cluster-certificate.yaml
+  register: cluster_certificate_apply
+  changed_when: "'unchanged' not in cluster_certificate_apply.stdout"
+
+- name: Wait for the cluster certificate to be issued
+  command: >-
+    kubectl -n {{ cluster_certificate_namespace }} wait --for=condition=Ready
+    certificate/{{ cluster_name }} --timeout={{ cluster_certificate_timeout }}
+  register: cluster_certificate_ready
+  changed_when: false
+  failed_when: false
+
+- name: Get the reason the cluster certificate was not issued
+  command: >-
+    kubectl -n {{ cluster_certificate_namespace }} get certificaterequests
+    -o jsonpath='{range .items[*]}{.metadata.name}{": "}{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.message}{"; "}{end}{"\n"}{end}'
+  register: cluster_certificate_requests
+  changed_when: false
+  failed_when: false
+  when: cluster_certificate_ready.rc != 0
+
+# cert-manager waits an hour or more before retrying a failed request, so a plain rerun is not enough
+- name: Stop if the cluster certificate was not issued
+  fail:
+    msg:
+      - "Certificate {{ cluster_name }} was not issued within {{ cluster_certificate_timeout }}. Certificate requests:"
+      - "{{ cluster_certificate_requests.stdout_lines | default([]) }}"
+      - >-
+        After fixing the cause, run "kubectl -n {{ cluster_certificate_namespace }} delete certificate {{ cluster_name }}"
+        and rerun with --tags cluster_certificate.
+  when: cluster_certificate_ready.rc != 0

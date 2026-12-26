@@ -1,0 +1,23 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: "{{ cluster_name }}"
+  namespace: "{{ cluster_certificate_namespace }}"
+spec:
+  commonName: "{{ cluster_name }}"
+{% if gateway_hostname != cluster_name %}
+  # Both are listed because the Omega CA only adds the common name when there are no dnsNames
+  dnsNames:
+    - "{{ cluster_name }}"
+    - "{{ gateway_hostname }}"
+{% endif %}
+  secretName: "{{ cluster_name }}"
+  issuerRef:
+    group: omega-issuer.omegahome.net
+    kind: OmegaClusterIssuer
+    name: omega-cluster-issuer
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth

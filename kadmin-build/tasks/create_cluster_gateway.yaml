@@ -1,0 +1,43 @@
+---
+- name: Create Gateway manifest directory
+  file:
+    path: /root/istio
+    state: directory
+    mode: '0755'
+
+- name: Deploy cluster Gateway manifest
+  template:
+    src: cluster-gateway.yaml.j2
+    dest: /root/istio/cluster-gateway.yaml
+    mode: '0644'
+
+- name: Apply cluster Gateway
+  command: kubectl apply -f /root/istio/cluster-gateway.yaml
+  register: cluster_gateway_apply
+  changed_when: "'unchanged' not in cluster_gateway_apply.stdout"
+
+# Programmed means the proxy is running and has a load balancer address
+- name: Wait for the cluster Gateway to be programmed
+  command: >-
+    kubectl -n {{ cluster_certificate_namespace }} wait --for=condition=Programmed
+    gateways.gateway.networking.k8s.io/{{ cluster_gateway_name }} --timeout={{ cluster_gateway_timeout }}
+  changed_when: false
+
+# The Gateway can be programmed even if its certificate is missing, so check the listener too
+- name: Check the Gateway listener accepted its certificate
+  command: >-
+    kubectl -n {{ cluster_certificate_namespace }} wait
+    --for=jsonpath='{.status.listeners[0].conditions[?(@.type=="ResolvedRefs")].status}'=True
+    gateways.gateway.networking.k8s.io/{{ cluster_gateway_name }} --timeout=30s
+  changed_when: false
+
+- name: Get the cluster Gateway address
+  command: >-
+    kubectl -n {{ cluster_certificate_namespace }} get gateways.gateway.networking.k8s.io/{{ cluster_gateway_name }}
+    -o jsonpath='{.status.addresses[*].value}'
+  register: cluster_gateway_address
+  changed_when: false
+
+- name: Show the cluster Gateway address
+  debug:
+    msg: "Gateway {{ cluster_gateway_name }} serves https://{{ gateway_hostname }} on {{ cluster_gateway_address.stdout }}"

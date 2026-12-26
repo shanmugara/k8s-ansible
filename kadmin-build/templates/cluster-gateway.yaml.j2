@@ -1,0 +1,23 @@
+---
+# Istio creates a Deployment and LoadBalancer Service named "{{ cluster_gateway_name }}-istio" for this
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: "{{ cluster_gateway_name }}"
+  namespace: "{{ cluster_certificate_namespace }}"
+spec:
+  gatewayClassName: istio
+  listeners:
+    - name: https
+      hostname: "{{ gateway_hostname }}"
+      port: 443
+      protocol: HTTPS
+      allowedRoutes:
+        namespaces:
+          from: "{{ cluster_gateway_allowed_routes }}"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: "{{ cluster_name }}"

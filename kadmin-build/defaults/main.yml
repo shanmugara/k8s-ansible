@@ -23,6 +23,13 @@ omega_issuer_chart_version: 0.0.4
 omega_issuer_url: https://omegaspire01.omegaworld.net:9443/v1/cert/request
 omega_issuer_helm_timeout: 5m
 
+# Certificate for cluster_name, signed by the Omega CA. The name, common name and secret are all
+# cluster_name. In istio-system so that the Istio gateways can use the secret.
+# Follows install_omega_issuer unless set separately.
+install_cluster_certificate: "{{ install_omega_issuer }}"
+cluster_certificate_namespace: istio-system
+cluster_certificate_timeout: 3m
+
 # Istio: set install_istio and istio_version in group_vars to install base, istiod and the
 # ingress and egress gateways. Also uses cluster_name and trust_domain.
 install_istio: false
@@ -32,6 +39,16 @@ istio_helm_timeout: 5m
 # Gateway API CRDs. Follows install_istio unless set separately.
 install_gateway_api: "{{ install_istio }}"
 gateway_api_version: v1.6.1
+
+# Gateway API Gateway for https://<gateway_hostname>, using the cluster certificate.
+# Set gateway_hostname in group_vars to a name that resolves to the Gateway's load balancer address.
+# cluster_name itself resolves to the control plane. The hostname is added to the cluster certificate.
+gateway_hostname: "{{ cluster_name }}"
+# Created when Istio, the Gateway API and the cluster certificate are all enabled, unless set separately.
+install_cluster_gateway: "{{ (install_istio | bool) and (install_gateway_api | bool) and (install_cluster_certificate | bool) }}"
+cluster_gateway_name: "{{ cluster_name.split('.')[0] }}-gw"
+cluster_gateway_allowed_routes: Same  # Same: only routes in the Gateway's own namespace. All: any namespace.
+cluster_gateway_timeout: 3m
 
 # BIND DNS dynamic update settings
 # dns_server: ''          # Required: IP/hostname of the BIND server

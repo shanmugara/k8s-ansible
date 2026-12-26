@@ -135,3 +135,21 @@
     - install_istio | bool
   tags:
     - istio
+
+# Signed by the Omega issuer. After Istio, so a signing problem does not block the rest of the build.
+- name: Create cluster certificate
+  import_tasks: create_cluster_certificate.yaml
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - install_cluster_certificate | bool
+  tags:
+    - cluster_certificate
+
+# Needs Istio, the Gateway API and the cluster certificate
+- name: Create cluster Gateway
+  import_tasks: create_cluster_gateway.yaml
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - install_cluster_gateway | bool
+  tags:
+    - cluster_gateway
