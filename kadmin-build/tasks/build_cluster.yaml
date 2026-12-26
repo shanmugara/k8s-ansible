@@ -127,7 +127,7 @@
   tags:
     - istio
 
-# After MetalLB, because the gateways need load balancer addresses
+# After the SPIRE components, which the gateways need to start
 - name: Install Istio
   import_tasks: install_istio.yaml
   when:
@@ -145,11 +145,21 @@
   tags:
     - cluster_certificate
 
-# Needs Istio, the Gateway API and the cluster certificate
+# Needs Istio, the Gateway API, the cluster certificate and MetalLB (for its LoadBalancer Service)
 - name: Create cluster Gateway
   import_tasks: create_cluster_gateway.yaml
   when:
     - inventory_hostname == groups['masters'][0]
     - install_cluster_gateway | bool
+  tags:
+    - cluster_gateway
+
+# Uses the same dns_* settings as the cluster_name record
+- name: Register Gateway in DNS
+  import_tasks: register_gateway_dns.yaml
+  when:
+    - inventory_hostname == groups['masters'][0]
+    - install_cluster_gateway | bool
+    - register_gateway_dns | bool
   tags:
     - cluster_gateway

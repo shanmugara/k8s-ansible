@@ -1,0 +1,76 @@
+---
+# Points gateway_hostname at the cluster Gateway's load balancer address.
+# Runs after create_cluster_gateway.yaml, which sets cluster_gateway_address.
+- name: Get the Gateway load balancer IP
+  set_fact:
+    cluster_gateway_ip: "{{ cluster_gateway_address.stdout.split() | select('match', '^[0-9]+([.][0-9]+){3}$') | first | default('') }}"
+
+- name: Check the Gateway has a load balancer IP
+  assert:
+    that: cluster_gateway_ip | length > 0
+    fail_msg: "Gateway {{ cluster_gateway_name }} has no IPv4 address (status: '{{ cluster_gateway_address.stdout }}')."
+    quiet: true
+
+# cluster_name has to keep resolving to the control plane, or the Kubernetes API becomes unreachable
+- name: Explain why the Gateway DNS record is not managed
+  debug:
+    msg: >-
+      DNS not changed: {{ 'gateway_hostname is the same as cluster_name, which must keep pointing at the control plane'
+      if gateway_hostname == cluster_name else 'dns_server is not set' }}.
+  when: gateway_hostname == cluster_name or dns_server is not defined
+
+- name: Register the Gateway DNS record
+  when:
+    - gateway_hostname != cluster_name
+    - dns_server is defined
+  block:
+    # Asks the DNS server directly, so cached answers do not matter
+    - name: Look up the current gateway_hostname A record
+      command: nslookup -type=A {{ gateway_hostname }} {{ dns_server }}
+      register: gateway_dns_lookup
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      delegate_to: localhost
+
+    - name: Set current gateway_hostname addresses
+      set_fact:
+        gateway_dns_current: "{{ gateway_dns_lookup.stdout | regex_findall('Address:\\s+([0-9]+(?:[.][0-9]+){3})(?![0-9.#])') }}"
+
+    - name: Refuse to repoint a name that belongs to a cluster node
+      assert:
+        that: gateway_dns_current | intersect(ansible_play_hosts | map('extract', hostvars, ['ansible_default_ipv4', 'address']) | list) | length == 0
+        fail_msg: >-
+          {{ gateway_hostname }} currently points at a cluster node ({{ gateway_dns_current | join(', ') }}).
+          Not changing it. Choose another gateway_hostname, or remove the record yourself.
+        quiet: true
+
+    - name: Register gateway_hostname A record in BIND DNS
+      community.general.nsupdate:
+        server: "{{ dns_server }}"
+        zone: "{{ gateway_dns_zone }}"
+        record: "{{ gateway_hostname }}."
+        value: "{{ cluster_gateway_ip }}"
+        type: A
+        key_name: "{{ dns_tsig_key_name | default(omit) }}"
+        key_secret: "{{ dns_tsig_key_secret | default(omit) }}"
+        key_algorithm: "{{ dns_tsig_key_algorithm | default(omit) }}"
+      when: gateway_dns_current != [cluster_gateway_ip]
+      delegate_to: localhost
+
+    - name: Verify the gateway_hostname A record
+      command: nslookup -type=A {{ gateway_hostname }} {{ dns_server }}
+      register: gateway_dns_verify
+      changed_when: false
+      delegate_to: localhost
+      retries: 5
+      delay: 2
+      until: gateway_dns_verify.stdout is search('Address:\s+' ~ (cluster_gateway_ip | regex_escape) ~ '(?![0-9.#])')
+      when: not ansible_check_mode
+
+    - name: Show the Gateway DNS result
+      debug:
+        msg: >-
+          {{ gateway_hostname }} -> {{ cluster_gateway_ip }}
+          ({{ 'already correct' if gateway_dns_current == [cluster_gateway_ip]
+          else 'was ' ~ (gateway_dns_current | join(', ')) if gateway_dns_current else 'new record' }})

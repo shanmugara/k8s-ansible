@@ -4,6 +4,10 @@ labels:
   istio: egressgateway
   spiffe.io/cluster: "{{ cluster_name }}"
 
+# Only used from inside the cluster, so no load balancer
+service:
+  type: ClusterIP
+
 podAnnotations:
   sidecar.istio.io/inject: "false"
   # Tells the SPIFFE CSI injector to mount the SPIRE socket in this pod
