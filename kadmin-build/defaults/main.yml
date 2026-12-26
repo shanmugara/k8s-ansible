@@ -15,6 +15,12 @@ pod_cidr: '10.244.0.0/16'
 containerd_version: 2.0.3
 cni_plugins_version: 1.1.1
 
+# Pod network for new clusters: calico or weave. An existing cluster keeps the one it has.
+# Raising calico_version upgrades Calico on clusters that use it.
+cni_plugin: calico
+calico_version: v3.33.1
+calico_timeout: 5m
+
 metallb_cidr: '192.168.8.0/24'
 
 # cert-manager issuer that signs with the Omega CA, plus an OmegaClusterIssuer named omega-cluster-issuer

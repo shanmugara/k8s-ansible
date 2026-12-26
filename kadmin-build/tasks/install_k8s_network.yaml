@@ -1,18 +1,35 @@
 ---
-- name: Get kubectl version
-  shell:
-    cmd: echo $(kubectl version | base64 | tr -d '\n')
-  register: kctl_ver
+# Installs cni_plugin on a new cluster. A cluster that already has a network keeps it, because
+# swapping it in place would cut off every running pod.
+- name: Look for an installed network plugin
+  command: kubectl get daemonsets -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+  register: cni_daemonsets
+  changed_when: false
+  check_mode: false
 
-- name: debug out
+- name: Set installed network plugin
+  set_fact:
+    installed_cni: >-
+      {{ 'calico' if 'calico-system/calico-node' in cni_daemonsets.stdout_lines
+         else 'weave' if 'kube-system/weave-net' in cni_daemonsets.stdout_lines
+         else cni_daemonsets.stdout_lines
+              | select('search', '/(calico-node|canal|cilium|kube-flannel.*|antrea-agent|kube-router)$') | first | default('') }}
+
+- name: Explain why the network plugin is not changed
   debug:
-    msg: "{{ kctl_ver.stdout }}"
+    msg: >-
+      This cluster already uses {{ installed_cni }}, so cni_plugin ({{ cni_plugin }}) is ignored.
+      Rebuild the cluster to change its network plugin.
+  when: installed_cni not in ['', cni_plugin]
 
-- name: Download weave definition file
-  shell:
-    cmd: curl -L https://github.com/weaveworks/weave/releases/download/v2.8.1/weave-daemonset-k8s.yaml --output /tmp/weave.yaml
+- name: Install Calico
+  include_tasks: install_calico.yaml
+  when:
+    - cni_plugin == 'calico'
+    - installed_cni in ['', 'calico']
 
-
-- name: Install Weave network (kubectl)
-  shell:
-    cmd: kubectl apply -f /tmp/weave.yaml
+- name: Install Weave
+  include_tasks: install_weave.yaml
+  when:
+    - cni_plugin == 'weave'
+    - installed_cni in ['', 'weave']

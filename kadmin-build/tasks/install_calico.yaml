@@ -1,0 +1,63 @@
+---
+- name: Create Calico manifest directory
+  file:
+    path: /root/calico
+    state: directory
+    mode: '0755'
+
+- name: Get the installed Calico version
+  command: kubectl get installations.operator.tigera.io default -o jsonpath='{.status.calicoVersion}'
+  register: calico_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Skipped when this version or a newer one is already running
+- name: Install or upgrade the Calico operator
+  when: (calico_installed.stdout | default('') or 'v0') is version(calico_version, '<')
+  block:
+    - name: Download Calico manifests
+      command: >-
+        curl -fsSL --retry 3 --output /root/calico/{{ item }}.yaml
+        https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/{{ item }}.yaml
+      loop:
+        - operator-crds
+        - tigera-operator
+
+    # Server-side, because the CRDs are too large for a normal kubectl apply
+    - name: Apply Calico CRDs
+      command: kubectl apply --server-side --force-conflicts -f /root/calico/operator-crds.yaml
+
+    - name: Wait for Calico CRDs
+      command: kubectl wait --for=condition=Established --timeout=60s -f /root/calico/operator-crds.yaml
+      changed_when: false
+
+    - name: Apply Calico operator
+      command: kubectl apply --server-side --force-conflicts -f /root/calico/tigera-operator.yaml
+
+    - name: Wait for the Calico operator
+      command: kubectl -n tigera-operator rollout status deployment/tigera-operator --timeout={{ calico_timeout }}
+      changed_when: false
+
+- name: Deploy Calico settings
+  template:
+    src: calico-installation.yaml.j2
+    dest: /root/calico/installation.yaml
+    mode: '0644'
+
+- name: Apply Calico settings
+  command: kubectl apply -f /root/calico/installation.yaml
+  register: calico_apply
+  changed_when: "'unchanged' not in calico_apply.stdout"
+
+- name: Wait for the operator to report Calico status
+  command: kubectl get tigerastatuses.operator.tigera.io calico
+  register: calico_status
+  changed_when: false
+  retries: 30
+  delay: 5
+  until: calico_status.rc == 0
+
+- name: Wait for Calico to be ready
+  command: kubectl wait --for=condition=Available tigerastatuses.operator.tigera.io/calico --timeout={{ calico_timeout }}
+  changed_when: false

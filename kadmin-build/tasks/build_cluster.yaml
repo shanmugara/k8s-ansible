@@ -5,6 +5,9 @@
   tags:
     - istio
 
+- name: Validate network settings
+  import_tasks: validate_network.yaml
+
 - name: Installing containerd
   import_tasks: install_containerd.yaml
 
@@ -39,9 +42,9 @@
   import_tasks: create_kube_config.yaml
   when: "'masters' in group_names"
 
-- name: Install WeaveWorks network
+- name: Install pod network
   import_tasks: install_k8s_network.yaml
-  when: "'masters' in group_names"
+  when: inventory_hostname == groups['masters'][0]
 
 - name: Register join command
   import_tasks: register_joincmd.yaml

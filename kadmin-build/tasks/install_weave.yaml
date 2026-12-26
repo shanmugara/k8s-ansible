@@ -1,0 +1,9 @@
+---
+# Weave is discontinued and ignores NetworkPolicies that use named ports. Prefer cni_plugin: calico.
+- name: Download weave definition file
+  shell:
+    cmd: curl -L https://github.com/weaveworks/weave/releases/download/v2.8.1/weave-daemonset-k8s.yaml --output /tmp/weave.yaml
+
+- name: Install Weave network (kubectl)
+  shell:
+    cmd: kubectl apply -f /tmp/weave.yaml

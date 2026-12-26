@@ -1,0 +1,25 @@
+---
+- name: Check cni_plugin
+  assert:
+    that: cni_plugin in ['calico', 'weave']
+    fail_msg: "cni_plugin is '{{ cni_plugin }}'. Use calico or weave."
+    quiet: true
+  run_once: true
+
+# Only for new clusters: pod_cidr cannot be changed after the control plane is created
+- name: Check that pod_cidr does not overlap other networks
+  assert:
+    that:
+      - pod_cidr | ansible.utils.ipaddr('net')
+      - not (ansible_default_ipv4.address | ansible.utils.ipaddr(pod_cidr))
+      - not (metallb_cidr | ansible.utils.ipaddr(pod_cidr))
+      - not (pod_cidr | ansible.utils.ipaddr(metallb_cidr))
+      - not (pod_cidr | ansible.utils.ipaddr('10.96.0.0/12'))
+      - not ('10.96.0.0/12' | ansible.utils.ipaddr(pod_cidr))
+    fail_msg: >-
+      pod_cidr {{ pod_cidr }} is not a valid network, or overlaps this node ({{ ansible_default_ipv4.address }}),
+      metallb_cidr ({{ metallb_cidr }}) or the service network (10.96.0.0/12).
+    quiet: true
+  when:
+    - cni_plugin == 'calico'
+    - not k8s_admin_conf.stat.exists
